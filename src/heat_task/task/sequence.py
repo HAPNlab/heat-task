@@ -15,6 +15,10 @@ before the sequence ends. The final sequence is no different — its trailing
 baseline is what the run sits through before the closing screen appears, so no
 end-of-run special case is needed.
 
+If the next ramp begins before the ramp-down reaches baseline, that ISI is
+already over: the sequence ends without the wait (baseline_return_s blank) and
+hands the ramp's onset to the next sequence, whose tracker starts in ramp_up.
+
 Prop drilling is kept in check with SequenceRuntime: the dependencies that are
 constant for the whole run (window, stimuli, keyboard, writers, poller, view,
 run clock) are bundled once and passed as a single object, so only the
@@ -64,6 +68,9 @@ class SequenceState:
     hold_onset_s: float | str = ""
     ramp_down_onset_s: float | str = ""
     baseline_return_s: float | str = ""
+    # Onset of the next sequence's ramp-up, if it began before this sequence's
+    # ramp-down reached baseline.
+    next_ramp_onset_s: float | None = None
     sample_count: int = 0
 
 
@@ -80,13 +87,15 @@ def run_sequences(
     # resetting each one. It's an int, so threading is how the count carries
     # forward — there's no shared mutable counter to increment in place.
     trace_sample_count = 0
+    next_ramp_onset_s: float | None = None
     for seq_index, seq_config in enumerate(run_config.sequences, start=1):
         view.start_sequence(seq_index, seq_config.baseline, seq_config.target_temp)
-        record, trace_sample_count = run_sequence(
+        record, trace_sample_count, next_ramp_onset_s = run_sequence(
             runtime,
             sequence_n=seq_index,
             sequence_config=seq_config,
             trace_sample_count=trace_sample_count,
+            ramp_up_onset_s=next_ramp_onset_s,
         )
         behavior_writer.append(record)
 
@@ -97,17 +106,31 @@ def run_sequence(
     sequence_n: int,
     sequence_config: SequenceConfig,
     trace_sample_count: int,
-) -> tuple[recording.BehaviorRecord, int]:
-    """Run one complete ramp-hold sequence and return its behavioural record.
+    ramp_up_onset_s: float | None = None,
+) -> tuple[recording.BehaviorRecord, int, float | None]:
+    """Run one complete ramp-hold sequence and return its behavioural record,
+    the updated trace row count, and the next ramp's onset if that ramp began
+    before this sequence's ramp-down reached baseline (else None).
 
     The render loop continues past the ramp-down and baseline return until the
     sequence's trailing baseline (baseline_duration_s) has elapsed, so that
-    period is recorded before the sequence ends."""
-    state = SequenceState(
-        sequence_n=sequence_n,
-        sequence=sequence_config,
-        tracker=PhaseTracker(sequence_config),
-    )
+    period is recorded before the sequence ends.
+
+    ramp_up_onset_s is the previous sequence's handed-on onset: this sequence's
+    ramp-up is already under way, so its tracker starts in ramp_up."""
+    if ramp_up_onset_s is None:
+        state = SequenceState(
+            sequence_n=sequence_n,
+            sequence=sequence_config,
+            tracker=PhaseTracker(sequence_config),
+        )
+    else:
+        state = SequenceState(
+            sequence_n=sequence_n,
+            sequence=sequence_config,
+            tracker=PhaseTracker.mid_ramp(sequence_config),
+            ramp_up_onset_s=ramp_up_onset_s,
+        )
     rating = RatingController(runtime.stimuli)
 
     while True:
@@ -133,16 +156,16 @@ def run_sequence(
             and _baseline_elapsed(state, now_s)
         ):
             record = _build_record(state, sequence_config, runtime.clock, rating)
-            return record, trace_sample_count
+            return record, trace_sample_count, state.next_ramp_onset_s
 
 
 def _baseline_elapsed(state: SequenceState, now_s: float) -> bool:
     """Whether the sequence's trailing baseline period has fully elapsed.
 
-    True immediately when no baseline duration is configured; otherwise once
-    baseline_duration_s has passed since the baseline return. The
-    baseline_return_s guard means a sequence never hangs if the return was never
-    detected (the tracker wouldn't be "complete" in that case anyway)."""
+    True immediately when no baseline duration is configured, or when the
+    sequence completed without returning to baseline (the next ramp began
+    first, so the ISI is already over); otherwise once baseline_duration_s has
+    passed since the baseline return."""
     duration = state.sequence.baseline_duration_s
     if duration is None:
         return True
@@ -210,7 +233,12 @@ def _record_transition(
         state.ramp_down_onset_s = round(sample_time_s, 3)
         rating.begin(sample_time_s, kb)
     elif event == Phase.COMPLETE:
-        state.baseline_return_s = round(sample_time_s, 3)
+        if state.tracker.next_ramp_started:
+            # Never got back to baseline: leave baseline_return_s blank (which
+            # skips the trailing-baseline wait) and hand the ramp on.
+            state.next_ramp_onset_s = round(sample_time_s, 3)
+        else:
+            state.baseline_return_s = round(sample_time_s, 3)
 
 
 def _drain_net_events(runtime: SequenceRuntime) -> None:

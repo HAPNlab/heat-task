@@ -47,6 +47,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - If a ramp turns back before reaching the target, the tracker goes to
   ramp-down and the trial still gets its rating, instead of waiting forever for
   a hold.
+- If the next ramp began before a sequence's ramp-down reached the baseline
+  band, the task still waited out the trailing baseline from that moment. The
+  next stimulus went unwatched, the next sequence's tracker started partway
+  through it and caught the ramp after, so every later sequence recorded the
+  wrong stimulus and the last one waited forever. Now that sequence ends at
+  once with `baseline_return_s` blank, and the next one starts in ramp-up with
+  that ramp's onset.
 
 ### Removed
 

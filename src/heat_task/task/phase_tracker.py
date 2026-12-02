@@ -84,6 +84,9 @@ class PhaseTracker:
     sequence: SequenceConfig
     config: PhaseTrackerConfig = DEFAULT_CONFIG
     phase: Phase = field(init=False, default=Phase.BASELINE)
+    # Set at complete when the sequence ended because the next ramp began
+    # before its ramp-down reached the baseline band.
+    next_ramp_started: bool = field(init=False, default=False)
     # (time_s, raw) inside the smoothing window.
     _raw: deque[tuple[float, float]] = field(init=False, default_factory=deque)
     # (time_s, smoothed): the newest point at least trend_s old, then everything newer.
@@ -92,6 +95,14 @@ class PhaseTracker:
     _pending: tuple[Phase, float] | None = field(init=False, default=None)
     # Highest smoothed temperature in ramp_up; lowest in ramp_down.
     _extreme: float = field(init=False, default=0.0)
+
+    @classmethod
+    def mid_ramp(cls, sequence: SequenceConfig) -> PhaseTracker:
+        """A tracker for a sequence whose ramp-up is already under way: the
+        previous sequence's tracker saw it begin (next_ramp_started)."""
+        tracker = cls(sequence)
+        tracker.phase = Phase.RAMP_UP
+        return tracker
 
     def update(self, raw_temperature: float, time_s: float) -> PhaseUpdate:
         smoothed = self._smooth(raw_temperature, time_s)
@@ -106,6 +117,10 @@ class PhaseTracker:
         if event is not None:
             self.phase = event
             self._extreme = smoothed
+            if event == Phase.COMPLETE:
+                # Still above the baseline band, so it was the next ramp's
+                # rise that ended this sequence, not a return to baseline.
+                self.next_ramp_started = not self._in_baseline_band(smoothed)
 
         return PhaseUpdate(
             raw_temperature=raw_temperature,
@@ -139,7 +154,7 @@ class PhaseTracker:
             if falling and smoothed <= target - cfg.ramp_down_delta:
                 return Phase.RAMP_DOWN
         elif self.phase == Phase.RAMP_DOWN:
-            if smoothed <= baseline + cfg.baseline_tolerance:
+            if self._in_baseline_band(smoothed):
                 return Phase.COMPLETE
             # The thermode bottomed out above the baseline band and the next
             # ramp has begun. Measured from the lowest point reached, so a wobble
@@ -147,6 +162,9 @@ class PhaseTracker:
             if rising and smoothed >= self._extreme + cfg.ramp_start_delta:
                 return Phase.COMPLETE
         return None
+
+    def _in_baseline_band(self, smoothed: float) -> bool:
+        return smoothed <= self.sequence.baseline + self.config.baseline_tolerance
 
     def _debounce(self, candidate: Phase | None, time_s: float) -> Phase | None:
         """Return *candidate* once it has held for dwell_s, else None."""

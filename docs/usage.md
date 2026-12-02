@@ -135,7 +135,7 @@ data/
 | `ramp_up_onset_s` | Time the ramp-up phase began (s from START) |
 | `hold_onset_s` | Time the hold phase began (s) |
 | `ramp_down_onset_s` | Time the ramp-down phase began (s) |
-| `baseline_return_s` | Time the temperature returned to baseline (s) |
+| `baseline_return_s` | Time the temperature returned to baseline (s); blank if the next ramp began first |
 | `rating` | Pain rating (0–10) |
 | `rating_no_response` | 1 if no rating was entered before timeout |
 | `sequence_end_s` | Time the sequence ended (s) |

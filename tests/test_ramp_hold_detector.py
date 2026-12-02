@@ -159,9 +159,11 @@ def test_recorded_overshoot_is_not_a_ramp_down() -> None:
 )
 def test_one_clean_sequence_per_ramp_and_hold(thermode: Thermode) -> None:
     for seed in range(10):
-        events = run(thermode.tracker(), thermode.samples(seed))
+        tracker = thermode.tracker()
+        events = run(tracker, thermode.samples(seed))
 
         assert names(events) == FULL_SEQUENCE, f"seed {seed}: {events}"
+        assert not tracker.next_ramp_started
         onsets = dict(events)
         assert thermode.ramp_up_start < onsets[Phase.RAMP_UP] < thermode.ramp_up_start + 1.0
         assert abs(onsets[Phase.HOLD] - thermode.hold_start) < 0.6
@@ -288,6 +290,29 @@ def test_completes_when_next_ramp_starts_before_baseline_return() -> None:
 
     assert names(events) == FULL_SEQUENCE
     assert first.end < dict(events)[Phase.COMPLETE] < first.end + 1.0
+    assert tracker.next_ramp_started
+
+
+def test_next_sequence_picks_up_the_ramp_that_ended_the_last() -> None:
+    """The ramp that ended the previous sequence is handed on: the next
+    sequence's tracker starts in ramp_up and still sees that stimulus's hold,
+    ramp-down and return, at the right times."""
+    first = Thermode(baseline=35.0, tail_s=2.0, undershoot=0.0)
+    second = Thermode(baseline=35.0, lead_s=0.0)
+    samples = first.samples() + second.samples(seed=1, start_s=first.end)
+    previous = PhaseTracker(SequenceConfig(baseline=30.0, target_temp=46.0))
+    handoff = next(
+        i for i, (t, v) in enumerate(samples) if previous.update(v, t).event == Phase.COMPLETE
+    )
+    tracker = PhaseTracker.mid_ramp(SequenceConfig(baseline=35.0, target_temp=46.0))
+
+    events = run(tracker, samples[handoff + 1 :])
+
+    assert names(events) == [Phase.HOLD, Phase.RAMP_DOWN, Phase.COMPLETE]
+    onsets = dict(events)
+    assert abs(onsets[Phase.HOLD] - (first.end + second.hold_start)) < 0.6
+    assert abs(onsets[Phase.COMPLETE] - (first.end + second.baseline_return)) < 0.6
+    assert not tracker.next_ramp_started
 
 
 def test_ramp_that_turns_back_before_target_still_ramps_down() -> None:
