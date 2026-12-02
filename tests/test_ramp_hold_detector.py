@@ -11,6 +11,8 @@ from __future__ import annotations
 import csv
 import math
 import random
+import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -327,3 +329,17 @@ def test_hold_that_never_ends_stays_in_hold() -> None:
 def test_ramp_down_line_must_clear_the_hold_band() -> None:
     with pytest.raises(ValueError, match="ramp_down_delta"):
         PhaseTrackerConfig(ramp_down_delta=0.5, target_tolerance=0.5)
+
+
+def test_bad_config_fails_at_import_not_at_the_first_sequence() -> None:
+    # In a subprocess, so the failed import can't leave a half-loaded module
+    # behind for the other tests.
+    code = (
+        "from heat_task import config\n"
+        "config.RAMP_DOWN_DELTA = config.TARGET_TOLERANCE\n"
+        "import heat_task.task.phase_tracker\n"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+
+    assert result.returncode != 0
+    assert "ValueError: ramp_down_delta" in result.stderr

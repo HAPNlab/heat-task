@@ -65,6 +65,11 @@ class PhaseTrackerConfig:
             )
 
 
+# Built at import, so a bad combination in config.py stops heat-task at launch
+# rather than when the first sequence starts, with the MMS program running.
+DEFAULT_CONFIG = PhaseTrackerConfig()
+
+
 @dataclass(frozen=True, slots=True)
 class PhaseUpdate:
     raw_temperature: float
@@ -77,7 +82,7 @@ class PhaseUpdate:
 @dataclass(slots=True)
 class PhaseTracker:
     sequence: SequenceConfig
-    config: PhaseTrackerConfig = field(default_factory=PhaseTrackerConfig)
+    config: PhaseTrackerConfig = DEFAULT_CONFIG
     phase: Phase = field(init=False, default=Phase.BASELINE)
     # (time_s, raw) inside the smoothing window.
     _raw: deque[tuple[float, float]] = field(init=False, default_factory=deque)
